@@ -16,11 +16,18 @@ import '../../core/scoring_mode.dart';
 import '../../core/strings.dart';
 import '../../state/providers.dart';
 import '../overlay/webview_overlay.dart';
+import '../party/party_overlay.dart';
+import '../party/party_player.dart';
+import '../party/party_queue.dart';
 import '../scoring/scoring_session.dart';
 import 'youtube_url_parser.dart';
 
 class YouTubeWebView extends ConsumerStatefulWidget {
-  const YouTubeWebView({super.key});
+  const YouTubeWebView({super.key, this.room, this.roomUrl});
+
+  final Uri? roomUrl;
+
+  final PartyQueue? room;
 
   @override
   ConsumerState<YouTubeWebView> createState() => _YouTubeWebViewState();
@@ -28,6 +35,8 @@ class YouTubeWebView extends ConsumerStatefulWidget {
 
 class _YouTubeWebViewState extends ConsumerState<YouTubeWebView> {
   late final WebViewController _controller;
+  String? _expectedVideo;
+  bool _adPlaying = false;
   bool _isReady = false;
 
   ScoringSession? _scoringSession;
@@ -45,6 +54,8 @@ class _YouTubeWebViewState extends ConsumerState<YouTubeWebView> {
     super.initState();
     _loadSavedSettings();
     _initWebView();
+    widget.room?.navigate = _navigateRoom;
+    widget.room?.addListener(_roomChanged);
   }
 
   Future<void> _loadSavedSettings() async {
@@ -94,9 +105,59 @@ class _YouTubeWebViewState extends ConsumerState<YouTubeWebView> {
       ..loadRequest(Uri.parse(kYouTubeDesktopUrl));
   }
 
+  @override
+  void didUpdateWidget(YouTubeWebView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_isReady && oldWidget.roomUrl != widget.roomUrl) _showRoom();
+  }
+
+  void _showRoom() {
+    final room = widget.room;
+    if (room != null) _runJs(roomOverlayJs(widget.roomUrl, room));
+  }
+
+  void _roomChanged() {
+    final room = widget.room!;
+    _runJs(roomUpdateJs(room));
+    if (room.intermission) _runJs(nextSongJs(room));
+  }
+
+  Future<void> _navigateRoom() async {
+    final room = widget.room!;
+    final item = room.current;
+    _expectedVideo = item?.song.videoId;
+    _changeVideo(null);
+    try {
+      if (room.intermission) {
+        await _controller.loadHtmlString(intermissionPage(room));
+      } else {
+        final uri = item == null
+            ? Uri.parse(kYouTubeDesktopUrl)
+            : Uri.https('www.youtube.com', '/watch', {'v': item.song.videoId});
+        await _controller.loadRequest(uri);
+      }
+    } catch (error) {
+      debugPrint('Room navigation failed: $error');
+      if (mounted && item != null) room.skip(item.id);
+    }
+  }
+
+  void _attachPlayer() {
+    final room = widget.room;
+    final item = room?.current;
+    if (room != null && item != null && _expectedVideo == null) {
+      _runJs(partyPlayerJs(item, autoplay: room.loading));
+    }
+  }
+
   void _onPageLoaded(String url) {
     if (!mounted) return;
     setState(() => _isReady = true);
+    _showRoom();
+    if (widget.room?.intermission == true) {
+      _roomChanged();
+      return;
+    }
     _injectBridge();
     _runJs(_cleanYouTubeUiJs);
     _runJs(_replaceLogoJs);
@@ -106,6 +167,7 @@ class _YouTubeWebViewState extends ConsumerState<YouTubeWebView> {
     }
     if (_overlayInjected) _reinjectOverlay();
     _onUrlChange(url);
+    _attachPlayer();
   }
 
   void _injectBridge() {
@@ -224,11 +286,23 @@ class _YouTubeWebViewState extends ConsumerState<YouTubeWebView> {
   void _onUrlChange(String? url) {
     if (!mounted || url == null) return;
     final videoId = extractVideoId(url);
+    final room = widget.room;
+    if (room?.intermission == true) return;
+    if (_expectedVideo != null && _expectedVideo != videoId) return;
+    _expectedVideo = null;
     final currentId = ref.read(currentVideoIdProvider);
     if (videoId == currentId) return;
     // YouTube can briefly report a URL with no video ID during a transition.
     if (videoId == null && !isYouTubeBrowsePage(url)) return;
 
+    room?.manual(videoId);
+    if (_expectedVideo != null) return;
+    _changeVideo(videoId);
+    _attachPlayer();
+  }
+
+  void _changeVideo(String? videoId) {
+    _adPlaying = false;
     ref.read(currentVideoIdProvider.notifier).state = videoId;
     ref.read(currentVideoTitleProvider.notifier).state = null;
     ref.read(isVideoPlayingProvider.notifier).state = videoId != null;
@@ -245,6 +319,31 @@ class _YouTubeWebViewState extends ConsumerState<YouTubeWebView> {
     try {
       final data = jsonDecode(message.message);
       if (data is! Map) return;
+      final room = widget.room;
+      final request = data['request'];
+      if (request is int && room != null && data['type'] == 'roomRemove') {
+        room.remove(request);
+        return;
+      }
+      if (request is int && room != null && request == room.current?.id) {
+        switch (data['type']) {
+          case 'roomStarted':
+            _adPlaying = false;
+            room.started(request);
+            _scoringSession?.resume();
+          case 'roomAd':
+            _adPlaying = true;
+            _scoringSession?.pause();
+            room.adPlaying(request);
+          case 'roomEnd':
+            room.ended(request, _scoringSession?.finalScore);
+          case 'roomSkip':
+          case 'roomError':
+            room.skip(request);
+        }
+        return;
+      }
+      if (_adPlaying && data['type'] != 'urlChange') return;
       switch (data['type']) {
         case 'urlChange':
           _onUrlChange(data['url'] as String?);
@@ -267,7 +366,7 @@ class _YouTubeWebViewState extends ConsumerState<YouTubeWebView> {
     if (session == null || !session.isPaused) return;
     // Was paused — resume after a short delay.
     Future.delayed(const Duration(seconds: 2), () {
-      if (mounted && _scoringSession == session) {
+      if (mounted && _scoringSession == session && !_adPlaying) {
         session.resume();
         debugPrint('Scoring: resumed');
       }
@@ -302,6 +401,7 @@ class _YouTubeWebViewState extends ConsumerState<YouTubeWebView> {
         .read(youtubeAudioServiceProvider)
         .getVideoTitle(videoId);
     if (!_isCurrentVideo(videoId) || title == null) return;
+    widget.room?.updateTitle(videoId, title);
     ref.read(currentVideoTitleProvider.notifier).state = title;
     _runJs(WebviewOverlay.updateSingerJs(title));
   }
@@ -377,6 +477,8 @@ class _YouTubeWebViewState extends ConsumerState<YouTubeWebView> {
     if (!_isCurrentVideo(videoId) || _scoringSession != session) return;
     if (!started) {
       _scoringSession = null;
+    } else if (_adPlaying || widget.room?.loading == true) {
+      session.pause();
     }
 
     if (started && defaultTargetPlatform == TargetPlatform.android) {
@@ -408,7 +510,9 @@ class _YouTubeWebViewState extends ConsumerState<YouTubeWebView> {
 
     _celebrationShown = false;
     _videoEndTimer?.cancel();
-    _videoEndTimer = Timer.periodic(const Duration(seconds: 2), (_) => _checkVideoEnd());
+    if (widget.room == null) {
+      _videoEndTimer = Timer.periodic(const Duration(seconds: 2), (_) => _checkVideoEnd());
+    }
   }
 
   void _onScoreUpdate(ScoringUpdate update) {
@@ -614,6 +718,8 @@ class _YouTubeWebViewState extends ConsumerState<YouTubeWebView> {
 
   @override
   void dispose() {
+    widget.room?.removeListener(_roomChanged);
+    widget.room?.navigate = null;
     unawaited(_scoringChange.whenComplete(_stopScoring));
     super.dispose();
   }

@@ -15,6 +15,17 @@ Frank Karaoke wraps YouTube with a real-time singing scoring overlay. Search for
 
 Built with Flutter for Android and macOS.
 
+## Shared queue on macOS
+
+1. Open Frank Karaoke on the Mac and keep it running. Allow incoming connections if macOS asks.
+2. Connect the phones to the same Wi-Fi and scan the QR code in the upper-right corner. Click the code on the Mac to enlarge it and see the queue.
+3. Search YouTube on the phone and tap **+**. The first request starts when the player is idle. Later requests play in order, with a five-second score screen between songs.
+4. Open **Queue** to see upcoming videos. Anyone with the room link can remove a request or confirm a skip. Choosing a video on the Mac replaces the current song and keeps pending requests.
+
+The room is anonymous and runs over local HTTP and WebSocket on a trusted network. No installation or account is required on the phones. Only the Mac plays audio and scores singing. Closing the app clears the queue. Scan again if the Mac changes networks. Guest Wi-Fi with client isolation can block access between devices.
+
+YouTube search and playback require internet access. If autoplay is blocked, click the play prompt on the Mac. A queued video that fails to start within 45 seconds is skipped. Ads extend that wait.
+
 ## Screenshots
 
 <p align="center">
@@ -51,7 +62,7 @@ Under the hood, this uses the HTML5 video element's `playbackRate` with `preserv
 
 1. **Open the app** — YouTube loads inside the app with the Frank Karaoke logo
 2. **Search for a karaoke video** — any YouTube video works, but instrumental karaoke tracks give the best results
-3. **Video pauses for setup** — the app briefly pauses playback to initialize the mic, download song data for the pitch oracle, and prepare the scoring overlay
+3. **Start singing** — the microphone starts while reference audio is analyzed in the background
 4. **Sing along** — the video plays and your score updates in real-time based on your microphone input
 5. **See your results** — the live score reflects your current performance, while the overall score tracks the entire song
 6. **Play the same song again** — the pitch oracle data is cached locally, so repeat plays start instantly with no download

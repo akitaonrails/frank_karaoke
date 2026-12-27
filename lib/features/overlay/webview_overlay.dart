@@ -860,6 +860,7 @@ class WebviewOverlay {
           + 'background:rgba(20,20,40,0.9);display:flex;align-items:center;'
           + 'gap:8px;padding:8px 12px;border-radius:12px;'
           + 'font:13px system-ui,sans-serif;pointer-events:none;';
+        if (document.getElementById('fk-room')) d.style.right = '176px';
         var spinner = document.createElement('div');
         spinner.style.cssText = 'width:14px;height:14px;border:2px solid rgba(255,255,255,0.15);'
           + 'border-top-color:#00d2ff;border-radius:50%;animation:fkSpin 0.8s linear infinite;';

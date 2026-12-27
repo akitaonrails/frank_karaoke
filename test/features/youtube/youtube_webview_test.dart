@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frank_karaoke/features/audio/mic_capture_service.dart';
+import 'package:frank_karaoke/features/party/party_queue.dart';
 import 'package:frank_karaoke/features/youtube/youtube_audio_service.dart';
 import 'package:frank_karaoke/features/youtube/youtube_webview.dart';
 import 'package:frank_karaoke/state/providers.dart';
@@ -90,6 +91,69 @@ void main() {
     },
     variant: const TargetPlatformVariant({TargetPlatform.macOS}),
   );
+  testWidgets(
+    'the Mac cycles through three queued videos and returns to idle',
+    (tester) async {
+      final oldPlatform = WebViewPlatform.instance;
+      final platform = _WebViewPlatform();
+      WebViewPlatform.instance = platform;
+      addTearDown(() {
+        if (oldPlatform != null) WebViewPlatform.instance = oldPlatform;
+      });
+      SharedPreferences.setMockInitialValues({'welcome_dismissed': true});
+      final mic = _Microphone();
+      final queue = PartyQueue();
+      addTearDown(queue.dispose);
+      addTearDown(mic.frames.close);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            youtubeAudioServiceProvider.overrideWithValue(
+              _PendingAudioLookup(),
+            ),
+            micCaptureServiceProvider.overrideWithValue(mic),
+          ],
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: YouTubeWebView(
+              room: queue,
+              roomUrl: Uri.parse('http://127.0.0.1:8000/#test'),
+            ),
+          ),
+        ),
+      );
+      final c = platform.controller;
+      platform.navigation.pageFinished(c.loads.single.toString());
+      await tester.pump();
+      expect(c.scripts.any((s) => s.contains('fk-room')), isTrue);
+      queue
+        ..add(const Song('one', 'First'))
+        ..add(const Song('two', 'Second'))
+        ..add(const Song('two', 'Repeat'));
+      for (var id = 1; id <= 3; id++) {
+        expect(c.loads.last.queryParameters['v'], id == 1 ? 'one' : 'two');
+        platform.navigation.pageFinished(c.loads.last.toString());
+        c.receive('roomStarted', id);
+        await tester.pump();
+        expect(mic.starts, id);
+        c.receive('roomEnd', id);
+        c.receive('roomEnd', id);
+        platform.navigation.pageFinished('about:blank');
+        await tester.pump();
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump();
+        expect(mic.stops, id);
+        expect(queue.intermission, isTrue);
+        expect(c.results.length, id);
+        await tester.pump(const Duration(seconds: 5));
+      }
+      expect(queue.current, isNull);
+      expect(c.loads.length, 5);
+      expect(c.loads.first, c.loads.last);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.macOS}),
+  );
 }
 
 class _PendingAudioLookup extends Fake implements YouTubeAudioService {
@@ -149,6 +213,12 @@ class _Controller extends PlatformWebViewController {
   _Controller(super.params) : super.implementation();
 
   final scripts = <String>[];
+  final loads = <Uri>[];
+  final results = <String>[];
+  late JavaScriptChannelParams bridge;
+  void receive(String type, int id) => bridge.onMessageReceived(
+    JavaScriptMessage(message: '{"type":"$type","request":$id}'),
+  );
 
   @override
   Future<void> runJavaScript(String javaScript) async =>
@@ -165,10 +235,19 @@ class _Controller extends PlatformWebViewController {
   @override
   Future<void> addJavaScriptChannel(
     JavaScriptChannelParams javaScriptChannelParams,
-  ) async {}
+  ) async {
+    if (javaScriptChannelParams.name == 'FrankKaraoke') {
+      bridge = javaScriptChannelParams;
+    }
+  }
 
   @override
-  Future<void> loadRequest(LoadRequestParams params) async {}
+  Future<void> loadRequest(LoadRequestParams params) async =>
+      loads.add(params.uri);
+
+  @override
+  Future<void> loadHtmlString(String html, {String? baseUrl}) async =>
+      results.add(html);
 }
 
 class _Navigation extends PlatformNavigationDelegate {
