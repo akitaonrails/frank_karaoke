@@ -19,8 +19,9 @@ Built with Flutter for Android and macOS.
 
 1. Open Frank Karaoke on the Mac and keep it running. Allow incoming connections if macOS asks.
 2. Connect the phones to the same Wi-Fi and scan the QR code in the upper-right corner. Click the code on the Mac to enlarge it and see the queue.
-3. Search YouTube on the phone and tap **+**. The first request starts when the player is idle. Later requests play in order, with a five-second score screen between songs.
-4. Open **Queue** to see upcoming videos. Anyone with the room link can remove a request or confirm a skip. Choosing a video on the Mac replaces the current song and keeps pending requests.
+3. Enter a song or artist on the phone and tap **+** on a result. The Mac adds “karaoke” to guest searches unless the term is already present. Direct searches on the Mac work as usual.
+4. Open **Queue** to see upcoming videos. Anyone in the room can drag a song by its handle, move it one position with the arrows, remove a request or confirm a skip. Changes appear on all devices.
+5. The first request starts when the player is idle. The Mac plays the updated queue in order, with a five-second score screen between songs. Choosing a video on the Mac replaces the current song and keeps pending requests.
 
 The room is anonymous and runs over local HTTP and WebSocket on a trusted network. No installation or account is required on the phones. Only the Mac plays audio and scores singing. Closing the app clears the queue. Scan again if the Mac changes networks. Guest Wi-Fi with client isolation can block access between devices.
 

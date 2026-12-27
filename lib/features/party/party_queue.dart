@@ -69,6 +69,22 @@ class PartyQueue extends ChangeNotifier {
     if (_pending.length != count) notifyListeners();
   }
 
+  /// Anchor moves to request IDs so another guest's edits cannot shift a
+  /// numeric destination. An explicit null destination means the end.
+  bool move(int id, {required int? beforeId}) {
+    final from = _pending.indexWhere((r) => r.id == id);
+    final before = beforeId == null
+        ? _pending.length
+        : _pending.indexWhere((r) => r.id == beforeId);
+    if (from < 0 || before < 0 || before == from || before == from + 1) {
+      return false;
+    }
+    final request = _pending.removeAt(from);
+    _pending.insert(before > from ? before - 1 : before, request);
+    notifyListeners();
+    return true;
+  }
+
   void skip(int id) {
     if (_current?.id == id) _advance();
   }

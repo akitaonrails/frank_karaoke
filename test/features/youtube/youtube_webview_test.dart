@@ -123,6 +123,8 @@ void main() {
         ),
       );
       final c = platform.controller;
+      expect(mic.permissionRequests, 1);
+      expect(mic.starts, 0);
       platform.navigation.pageFinished(c.loads.single.toString());
       await tester.pump();
       expect(c.scripts.any((s) => s.contains('fk-room')), isTrue);
@@ -148,6 +150,7 @@ void main() {
         await tester.pump(const Duration(seconds: 5));
       }
       expect(queue.current, isNull);
+      expect(mic.permissionRequests, 1);
       expect(c.loads.length, 5);
       expect(c.loads.first, c.loads.last);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -173,8 +176,15 @@ class _PendingAudioLookup extends Fake implements YouTubeAudioService {
 
 class _Microphone extends Fake implements MicCaptureService {
   final frames = StreamController<MicFrame>.broadcast();
+  int permissionRequests = 0;
   int starts = 0;
   int stops = 0;
+
+  @override
+  Future<bool> requestPermission() async {
+    permissionRequests++;
+    return true;
+  }
 
   @override
   Future<bool> start() async {

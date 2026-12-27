@@ -52,6 +52,9 @@ class _YouTubeWebViewState extends ConsumerState<YouTubeWebView> {
   @override
   void initState() {
     super.initState();
+    if (defaultTargetPlatform == TargetPlatform.macOS) {
+      unawaited(ref.read(micCaptureServiceProvider).requestPermission());
+    }
     _loadSavedSettings();
     _initWebView();
     widget.room?.navigate = _navigateRoom;

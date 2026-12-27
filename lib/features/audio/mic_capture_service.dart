@@ -11,15 +11,30 @@ class MicCaptureService {
   StreamSubscription<Uint8List>? _streamSub;
   final _pcmController = StreamController<MicFrame>.broadcast();
   bool _isRecording = false;
+  Future<bool>? _permissionRequest;
 
   Stream<MicFrame> get pcmStream => _pcmController.stream;
   bool get isRecording => _isRecording;
+
+  /// Share the system prompt if playback starts during the launch request.
+  Future<bool> requestPermission() => _permissionRequest ??= _requestAccess();
+
+  Future<bool> _requestAccess() async {
+    try {
+      return await _recorder.hasPermission();
+    } catch (error) {
+      debugPrint('MicCapture: permission request failed: $error');
+      return false;
+    } finally {
+      _permissionRequest = null;
+    }
+  }
 
   Future<bool> start() async {
     if (_isRecording) return true;
 
     try {
-      if (!await _recorder.hasPermission()) {
+      if (!await requestPermission()) {
         debugPrint('MicCapture: no microphone permission');
         return false;
       }

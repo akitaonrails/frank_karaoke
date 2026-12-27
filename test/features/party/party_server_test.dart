@@ -18,7 +18,7 @@ class _Guest {
   final WebSocket socket;
   final StreamIterator<dynamic> messages;
 
-  void send(Map<String, Object> data) => socket.add(jsonEncode(data));
+  void send(Map<String, Object?> data) => socket.add(jsonEncode(data));
 
   Future<Map> read() async {
     expect(
@@ -95,13 +95,68 @@ void main() {
     );
   });
 
+  test(
+    'guest searches add karaoke once before the shared search cache',
+    () async {
+      for (final entry in {
+        ' Evidências ': 'Evidências karaoke',
+        'Evidências karaokê': 'Evidências karaokê',
+        'KARAOKE - Queen': 'KARAOKE - Queen',
+        'A (KaraokÊ)': 'A (KaraokÊ)',
+        'A karaokêzinho': 'A karaokêzinho karaoke',
+        'KaraokeClub': 'KaraokeClub karaoke',
+        'karaoke\u0302': 'karaoke\u0302',
+      }.entries) {
+        final guest = await join();
+        await guest.read();
+        guest.send({'type': 'search', 'seq': 1, 'query': entry.key});
+        expect((await guest.read())['songs'].single['title'], entry.value);
+      }
+    },
+  );
+
+  test(
+    'guests converge on simultaneous moves and stale moves resync',
+    () async {
+      const song = Song('same-video', 'Same title');
+      queue
+        ..add(song)
+        ..add(song)
+        ..add(song)
+        ..add(song)
+        ..add(song);
+      final a = await join();
+      final b = await join();
+      expect(await a.read(), await b.read());
+      a.send({'type': 'move', 'id': 5, 'beforeId': 2});
+      b.send({'type': 'move', 'id': 3, 'beforeId': null});
+      expect(await a.read(), await b.read());
+      final state = await a.read();
+      expect(state, await b.read());
+      expect(state['pending'].map((r) => r['id']), [5, 2, 4, 3]);
+      expect(state['current']['id'], 1);
+      b.send({'type': 'remove', 'id': 4});
+      final updated = await a.read();
+      expect(updated, await b.read());
+      a.send({'type': 'move', 'id': 5, 'beforeId': 4});
+      expect(await a.read(), updated);
+      a.send({'type': 'move', 'id': 5});
+      expect(await a.read(), updated);
+      a.send({'type': 'move', 'id': 5, 'beforeId': null});
+      final last = await a.read();
+      expect(last, await b.read());
+      expect(last['pending'].map((r) => r['id']), [2, 3, 5]);
+      expect(await (await join()).read(), last);
+    },
+  );
+
   test('two guests share updates, search privately and reconnect', () async {
     final a = await join();
     final b = await join();
     expect(await a.read(), await b.read());
     a.send({'type': 'search', 'seq': 1, 'query': 'Original query'});
     final results = await a.read();
-    expect(results['songs'].single['title'], 'Original query');
+    expect(results['songs'].single['title'], 'Original query karaoke');
     a.send({'type': 'add', 'videoId': 'abcdefghijk'});
     final first = await a.read();
     expect(first, await b.read());

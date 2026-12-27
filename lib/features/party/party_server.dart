@@ -20,6 +20,11 @@ class PartyServer {
   final AssetBundle _assets;
   final _clients = <WebSocket>{};
   final _songs = <String, Song>{};
+  static final _karaoke = RegExp(
+    r'(?:^|[^\p{L}\p{M}\p{N}])karaok(?:[eêé]|e[\u0302\u0301])(?=$|[^\p{L}\p{M}\p{N}])',
+    caseSensitive: false,
+    unicode: true,
+  );
   final _random = Random.secure();
   late final _token = base64Url.encode(
     List.generate(18, (_) => _random.nextInt(256)),
@@ -114,6 +119,8 @@ class PartyServer {
     socket.add(jsonEncode(queue.snapshot()));
     var lastSearch = DateTime(0);
     var lastAction = DateTime(0);
+    var moveWindow = DateTime(0);
+    var moves = 0;
     socket.listen(
       (data) {
         if (data is! String || data.length > 1024) return;
@@ -138,12 +145,31 @@ class PartyServer {
             unawaited(_search(socket, text.trim(), seq));
             return;
           }
+          final id = msg['id'];
+          if (msg['type'] == 'move') {
+            // Allow quick arrow taps without relaxing the limit on skips.
+            if (now.difference(moveWindow).inSeconds >= 1) {
+              moveWindow = now;
+              moves = 0;
+            }
+            if (++moves > 12) {
+              socket.add('{"type":"error"}');
+              return;
+            }
+            final before = msg['beforeId'];
+            if (id is! int ||
+                !msg.containsKey('beforeId') ||
+                (before != null && before is! int) ||
+                !queue.move(id, beforeId: before as int?)) {
+              socket.add(jsonEncode(queue.snapshot()));
+            }
+            return;
+          }
           if (now.difference(lastAction).inMilliseconds < 150) {
             socket.add('{"type":"error"}');
             return;
           }
           lastAction = now;
-          final id = msg['id'];
           switch (msg['type']) {
             case 'add':
               // Never navigate to a guest-provided URL or trust their metadata.
@@ -171,7 +197,9 @@ class PartyServer {
 
   Future<void> _search(WebSocket socket, String text, int seq) async {
     try {
-      final songs = await search(text);
+      final songs = await search(
+        _karaoke.hasMatch(text) ? text : '$text karaoke',
+      );
       if (!_clients.contains(socket)) return;
       for (final song in songs) {
         _songs[song.videoId] = song;

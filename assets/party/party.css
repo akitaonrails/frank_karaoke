@@ -44,6 +44,43 @@ small { display: block; color: var(--muted); margin-top: 4px; font-size: 12px; w
 .row button { color: var(--cyan); border-radius: 50%; font-size: 24px }
 .row .remove { color: #ff9aaf }
 .row .skip { color: white; border-radius: 12px; font-size: 13px; padding: 0 10px }
+#line { overflow-anchor: none }
+#line .row { position: relative; gap: 6px; padding: 8px 0 }
+#line .thumb { width: clamp(72px, 17vw, 106px) }
+#line .info { padding: 0 4px }
+.grip {
+  display: grid; place-items: center; flex: 0 0 46px; align-self: stretch;
+  cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none;
+  -webkit-touch-callout: none; color: var(--muted);
+}
+.grip::before {
+  content: ''; width: 16px; height: 24px;
+  background: radial-gradient(circle, currentColor 2px, transparent 2.3px) 0 0 / 8px 8px;
+}
+.row:only-child .grip { visibility: hidden }
+.arrows { display: grid; gap: 2px; position: relative; margin-inline-end: 16px }
+.arrows::after {
+  content: ''; position: absolute; right: -11px; top: 12%; bottom: 12%;
+  width: 1px; background: #ffffff29; pointer-events: none;
+}
+.arrows button { font-size: 22px; border-radius: 12px; background: #66edee10 }
+.arrows .down { color: #ff9f43; background: #ff9f4310 }
+.arrows button:disabled { opacity: .24; background: transparent }
+#line .dragging {
+  z-index: 1; background: #302960ee; border-radius: 14px;
+  box-shadow: 0 8px 24px #0007; outline: 1px solid #8e7bf8;
+}
+.dragging .grip { cursor: grabbing; color: var(--cyan) }
+.insert-before::before, .insert-after::after {
+  content: ''; position: absolute; z-index: 2; left: 0; right: 0; height: 3px;
+  border-radius: 3px; background: var(--cyan); pointer-events: none;
+}
+.insert-before::before { top: -2px }
+.insert-after::after { bottom: -2px }
+@media (max-width: 430px) {
+  #line .thumb { display: none }
+  #line .row { gap: 4px }
+}
 p { text-align: center; margin: 28px 8px; font-size: 15px; line-height: 1.5; color: var(--muted) }
 #now p { text-align: left; margin: 12px 0 0; color: white; font-weight: 600 }
 #toast { position: fixed; bottom: calc(24px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); border-radius: 22px; background: #eefaff; color: #17172a; padding: 12px 19px; font-size: 14px; font-weight: 600; width: max-content; max-width: 88%; box-shadow: 0 4px 30px #0007 }

@@ -37,6 +37,54 @@ void main() {
     expect(queue.intermission, isFalse);
   });
 
+  test('moves use request IDs and only change pending playback order', () {
+    queue
+      ..add(a)
+      ..add(a)
+      ..add(b)
+      ..add(a)
+      ..add(b);
+    final current = queue.current;
+    var changes = 0;
+    queue.addListener(() => changes++);
+    queue.navigate = () => fail('A move must not restart playback');
+    expect(queue.move(5, beforeId: 2), isTrue);
+    expect(queue.pending.map((r) => r.id), [5, 2, 3, 4]);
+    expect(queue.move(5, beforeId: 4), isTrue);
+    expect(queue.pending.map((r) => r.id), [2, 3, 5, 4]);
+    expect(queue.move(2, beforeId: null), isTrue);
+    expect(queue.pending.map((r) => r.id), [3, 5, 4, 2]);
+    expect(queue.move(1, beforeId: 3), isFalse);
+    expect(queue.move(5, beforeId: 1), isFalse);
+    expect(queue.move(3, beforeId: 99), isFalse);
+    expect(queue.move(3, beforeId: 3), isFalse);
+    expect(queue.move(3, beforeId: 5), isFalse);
+    expect(queue.move(2, beforeId: null), isFalse);
+    expect(queue.current, same(current));
+    expect(changes, 3);
+    expect(queue.pending.map((r) => r.id), [3, 5, 4, 2]);
+  });
+
+  testWidgets(
+    'a move during scoring changes the next song without extending the break',
+    (tester) async {
+      queue
+        ..add(a)
+        ..add(b)
+        ..add(a)
+        ..started(1)
+        ..ended(1, 84);
+      await tester.pump(const Duration(seconds: 4));
+      queue.move(3, beforeId: 2);
+      expect(queue.snapshot()['score'], 84);
+      await tester.pump(const Duration(seconds: 1));
+      expect(queue.current?.id, 3);
+      expect(queue.pending.single.id, 2);
+      queue.skip(3);
+      queue.skip(2);
+    },
+  );
+
   test(
     'manual selection preserves requests and repeated videos have unique ids',
     () {
