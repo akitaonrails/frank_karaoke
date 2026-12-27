@@ -94,9 +94,7 @@ class S {
   static String get calibDone => _t('\u{2705} Calibrated', '\u{2705} Calibrado');
 
   // --- Processing Overlay ---
-  static String get processingLoading => _t('Loading...', 'Carregando...');
   static String get processingLoadingSong => _t('Loading song data...', 'Carregando dados da música...');
-  static String get processingSubtitle => _t('First time takes a moment', 'A primeira vez pode demorar um pouco');
 
   // --- Score Mode Selector ---
   static String get chooseScoringMode => _t('Choose Scoring Mode', 'Escolha o Modo de Pontuação');

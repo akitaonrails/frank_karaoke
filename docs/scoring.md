@@ -133,7 +133,7 @@ Together these three layers produce clear differentiation: in testing, an origin
 Instead of subtracting the reference signal, the app uses a **pitch oracle** — it knows what the music is playing at every moment, so it can distinguish singer from speaker bleed:
 
 1. Download reference audio via `youtube_explode_dart`'s authenticated stream client
-2. Decode to PCM via `audio_decoder` (Android MediaCodec)
+2. Decode to PCM via `audio_decoder` using MediaCodec on Android and AVFoundation on macOS
 3. Run YIN pitch detection to build a timestamped pitch timeline
 4. Cache the timeline as JSON by video ID — subsequent plays load instantly
 5. During scoring: compare mic pitch class vs reference pitch class (octave-agnostic)

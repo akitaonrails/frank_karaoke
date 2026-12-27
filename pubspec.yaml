@@ -4,7 +4,8 @@ publish_to: 'none'
 version: 0.4.0+4
 
 environment:
-  sdk: ^3.11.0
+  sdk: ^3.14.3
+  flutter: '>=3.50.3'
 
 dependencies:
   flutter:
@@ -17,6 +18,7 @@ dependencies:
   # WebView
   webview_flutter: ^4.12.0
   webview_flutter_android: ^4.4.0
+  webview_flutter_wkwebview: ^3.24.2
 
   # YouTube audio extraction
   youtube_explode_dart: ^2.3.5
@@ -33,6 +35,7 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  webview_flutter_platform_interface: ^2.15.1
   riverpod_generator: ^2.6.3
   build_runner: ^2.4.14
 

@@ -58,15 +58,14 @@ void main() {
       });
     });
 
-    group('YouTube cleanup CSS', () {
-      test('injectOverlayJs removes processing overlay', () {
+    group('score overlay lifecycle', () {
+      test('injectOverlayJs keeps the reference audio status visible', () {
         final js = WebviewOverlay.injectOverlayJs(
           singerName: 'Test',
           activePreset: 'roomMic',
           pitchShift: 0,
         );
-        expect(js, contains('fk-processing'));
-        expect(js, contains('remove()'));
+        expect(js, isNot(contains('fk-processing')));
       });
     });
 
@@ -141,12 +140,13 @@ void main() {
     });
 
     group('processing overlay', () {
-      test('processingOverlayJs shows when true', () {
+      test('processingOverlayJs shows status without blocking clicks', () {
         final js = WebviewOverlay.processingOverlayJs(true,
             message: 'Loading...');
         expect(js, contains('fk-processing'));
         expect(js, contains('Loading...'));
-        expect(js, contains('true'));
+        expect(js, contains('pointer-events:none'));
+        expect(js, isNot(contains('inset:0')));
       });
 
       test('processingOverlayJs removes when false', () {

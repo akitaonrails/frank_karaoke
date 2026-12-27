@@ -13,7 +13,7 @@
 
 Frank Karaoke wraps YouTube with a real-time singing scoring overlay. Search for any song on YouTube, sing along, and see your score update live. No pre-made song files needed — the app analyzes the video's audio and your voice simultaneously using pitch detection and signal processing.
 
-Built with Flutter for Android.
+Built with Flutter for Android and macOS.
 
 ## Screenshots
 
@@ -66,7 +66,7 @@ Traditional karaoke machines (SingStar, Joysound, DAM) ship with **pre-made melo
 
 This means:
 
-- **Without the pitch oracle** (when the reference audio download fails or times out), the app can only judge *how* you sing (pitch stability, melodic movement, interval quality), not *what* you should be singing. It can't tell if you're singing the right melody for this specific song.
+- **Without the pitch oracle** (when compatible reference audio is unavailable), the app scores pitch stability, melodic movement, and interval quality from the microphone.
 - **With the pitch oracle** (when the reference audio downloads successfully), the app knows what the music sounds like at every moment. It compares your voice's pitch against the reference to distinguish your singing from speaker bleed — if the mic detects the same pitch as the music, it's the speaker, not you. The first play of a song takes a few seconds to analyze; after that, the data is cached locally and loads instantly on repeat plays.
 - **The phone mic challenge**: On Android with the built-in mic, the microphone captures your voice *plus* the music playing from the speaker. The app uses three layers of filtering: (1) adaptive RMS baseline calibrated from the instrumental intro to distinguish voice from speaker volume, (2) a 200-3500 Hz bandpass filter to reduce instrumental bleed, and (3) pitch oracle comparison to identify speaker bleed by matching detected pitch against the reference audio.
 
@@ -113,12 +113,12 @@ Each produces genuinely different scores for the same performance, giving users 
 
 ## Technical Stack
 
-- **Flutter** — Android (primary target)
+- **Flutter** — Android and macOS
 - **Riverpod** — state management
 - **webview_flutter** — YouTube embedding
 - **youtube_explode_dart** — audio stream extraction for the pitch oracle
 - **record** — microphone PCM capture
-- **audio_decoder** — reference audio decoding (Android MediaCodec)
+- **audio_decoder** — reference audio decoding with MediaCodec on Android and AVFoundation on macOS
 - **YIN algorithm** — pitch detection (pure Dart implementation)
 - **Bandpass filter** — 200-3500 Hz IIR filter for vocal isolation
 
@@ -126,11 +126,11 @@ Each produces genuinely different scores for the same performance, giving users 
 
 ### Prerequisites
 
-- [Flutter SDK](https://docs.flutter.dev/get-started/install) (3.10+)
-- Android SDK with a device or emulator (API 24+)
-- A physical Android device is recommended for mic testing
+- Use [Flutter](https://docs.flutter.dev/get-started/install) 3.50.3 for both platforms. FVM reads the version from `.fvmrc`.
+- For **Android**, use JDK 25 and the Android SDK. Use a device or emulator (API 24+). A physical device is recommended for mic testing.
+- For **macOS**, install Xcode and its command-line tools. The app requires macOS 12 or later.
 
-### Build and install
+### Android
 
 ```bash
 # Clone the repository
@@ -156,6 +156,21 @@ flutter build apk --debug
 2. On the device, open the file and tap **Install**
 3. You may need to enable "Install from unknown sources" in Settings > Security
 4. Grant microphone permission when prompted on first use
+
+### macOS
+
+Run these commands from the repository root.
+
+```bash
+flutter pub get
+flutter run -d macos
+
+# Build a local release app
+flutter build macos --release
+open 'build/macos/Build/Products/Release/Frank Karaoke.app'
+```
+
+Allow microphone access when prompted. To grant access later, open **System Settings → Privacy & Security → Microphone** and enable **Frank Karaoke**.
 
 ### First use
 

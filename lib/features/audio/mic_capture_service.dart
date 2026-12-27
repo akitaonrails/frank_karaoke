@@ -18,13 +18,12 @@ class MicCaptureService {
   Future<bool> start() async {
     if (_isRecording) return true;
 
-    final hasPermission = await _recorder.hasPermission();
-    if (!hasPermission) {
-      debugPrint('MicCapture: no microphone permission');
-      return false;
-    }
-
     try {
+      if (!await _recorder.hasPermission()) {
+        debugPrint('MicCapture: no microphone permission');
+        return false;
+      }
+
       final stream = await _recorder.startStream(
         const RecordConfig(
           encoder: AudioEncoder.pcm16bits,
