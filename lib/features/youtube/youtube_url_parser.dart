@@ -35,6 +35,13 @@ String? extractVideoId(String url) {
   return null;
 }
 
+/// Identifies departures from playback into YouTube's home or search pages.
+bool isYouTubeBrowsePage(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null || !_isYoutubeHost(uri.host)) return false;
+  return uri.path.isEmpty || uri.path == '/' || uri.path == '/results';
+}
+
 bool _isYoutubeHost(String host) {
   return host == 'youtube.com' || host.endsWith('.youtube.com');
 }

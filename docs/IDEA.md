@@ -1,4 +1,4 @@
-Frank Karaoke will be a Flutter app (desktop linux/Android smartphone and tablet).
+Frank Karaoke will be a Flutter app for macOS desktops and Android phones and tablets.
 
 Most karaoke businesses of the past uses some Asian "karaoke box" with pre-defined sets of karaoke music. But they are either obsolete or in korean, chinese, japanese and difficult to read and operate.
 

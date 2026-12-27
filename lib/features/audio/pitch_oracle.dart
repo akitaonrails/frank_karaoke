@@ -26,13 +26,14 @@ class PitchOracle {
   String? _videoId;
 
   bool get isReady => _isReady;
+  bool isReadyFor(String? videoId) => _isReady && _videoId == videoId;
   bool get isLoading => _isLoading;
   int get entryCount => _timeline.length;
 
   /// Build the pitch timeline for a video.
   /// Checks cache first; downloads and decodes only if not cached.
   Future<bool> buildForVideo(String videoId, AudioStreamInfo streamInfo) async {
-    if (_videoId == videoId && _isReady) return true;
+    if (isReadyFor(videoId)) return true;
     if (_isLoading) return false;
 
     _isLoading = true;
@@ -104,15 +105,8 @@ class PitchOracle {
 
       debugPrint('PitchOracle: decoded ${pcmBytes.length} PCM bytes');
 
-      // Convert to Float64 and build timeline.
-      final numSamples = pcmBytes.length ~/ 2;
-      final samples = Float64List(numSamples);
-      final byteData = ByteData.sublistView(pcmBytes);
-      for (var i = 0; i < numSamples; i++) {
-        samples[i] = byteData.getInt16(i * 2, Endian.little) / 32768.0;
-      }
-
-      _buildTimeline(samples, kSampleRate);
+      // Analyze the full track off the UI isolate so player controls stay responsive.
+      _timeline.addAll(await compute(_buildTimeline, pcmBytes));
 
       // Save to cache.
       await _saveToCache(videoId);
@@ -120,7 +114,7 @@ class PitchOracle {
       _isReady = true;
       _isLoading = false;
       debugPrint('PitchOracle: ready, ${_timeline.length} entries, '
-          '${(numSamples / kSampleRate).toStringAsFixed(1)}s');
+          '${(pcmBytes.length / 2 / kSampleRate).toStringAsFixed(1)}s');
       return true;
     } catch (e) {
       debugPrint('PitchOracle: failed: $e');
@@ -208,21 +202,28 @@ class PitchOracle {
 
   // --- Timeline building ---
 
-  void _buildTimeline(Float64List samples, int sampleRate) {
-    final detector = PitchDetector(sampleRate: sampleRate, threshold: 0.15);
-    final frameSize = kFrameSize;
-    final hopSize = frameSize ~/ 2;
+  static List<_PitchEntry> _buildTimeline(Uint8List pcmBytes) {
+    final samples = Float64List(pcmBytes.length ~/ 2);
+    final byteData = ByteData.sublistView(pcmBytes);
+    for (var i = 0; i < samples.length; i++) {
+      samples[i] = byteData.getInt16(i * 2, Endian.little) / 32768.0;
+    }
 
-    for (var i = 0; i + frameSize <= samples.length; i += hopSize) {
-      final frame = Float64List.sublistView(samples, i, i + frameSize);
+    final timeline = <_PitchEntry>[];
+    final detector = PitchDetector(sampleRate: kSampleRate, threshold: 0.15);
+    const hopSize = kFrameSize ~/ 2;
+
+    for (var i = 0; i + kFrameSize <= samples.length; i += hopSize) {
+      final frame = Float64List.sublistView(samples, i, i + kFrameSize);
       final result = detector.detectPitchWithConfidence(frame);
-      final timestampMs = (i * 1000 / sampleRate).round();
+      final timestampMs = (i * 1000 / kSampleRate).round();
 
-      _timeline.add(_PitchEntry(
+      timeline.add(_PitchEntry(
         timestampMs,
         result.pitchHz > 60 && result.confidence > 0.2 ? result.pitchHz : 0,
       ));
     }
+    return timeline;
   }
 
   double _log2(double x) => x > 0 ? math.log(x) / math.ln2 : 0;

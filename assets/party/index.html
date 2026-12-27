@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#11111e">
+  <title>Frank Karaoke</title>
+  <link rel="stylesheet" href="/party.css">
+  <script defer src="/party.js"></script>
+</head>
+<body>
+  <header>
+    <img src="/logo.png" width="166" alt="Frank Karaoke">
+    <span id="status" role="status"></span>
+  </header>
+  <main>
+    <section id="now" aria-live="polite">
+      <div class="label"><i></i><span id="playing"></span></div>
+      <div id="current"></div>
+    </section>
+    <nav>
+      <button id="findTab" aria-pressed="true" aria-controls="find"></button>
+      <button id="lineTab" aria-pressed="false" aria-controls="line"></button>
+    </nav>
+    <section id="find">
+      <form role="search">
+        <input type="search" id="query" enterkeyhint="search" autocomplete="off" maxlength="200" required>
+        <button id="submit" disabled>
+          <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>
+        </button>
+      </form>
+      <div id="results" aria-live="polite"></div>
+    </section>
+    <section id="line" hidden></section>
+  </main>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

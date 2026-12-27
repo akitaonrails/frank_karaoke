@@ -2,6 +2,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:frank_karaoke/features/youtube/youtube_url_parser.dart';
 
 void main() {
+  group('isYouTubeBrowsePage', () {
+    test('recognizes home and search results', () {
+      expect(isYouTubeBrowsePage('https://www.youtube.com/'), isTrue);
+      expect(
+        isYouTubeBrowsePage('https://m.youtube.com/results?search_query=sing'),
+        isTrue,
+      );
+    });
+
+    test('ignores a watch page during a YouTube transition', () {
+      expect(isYouTubeBrowsePage('https://www.youtube.com/watch'), isFalse);
+      expect(isYouTubeBrowsePage('https://example.com/results'), isFalse);
+    });
+  });
+
   group('extractVideoId', () {
     test('extracts from standard watch URL', () {
       expect(

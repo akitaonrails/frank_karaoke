@@ -2,11 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webview_flutter/webview_flutter.dart';
-import 'package:youtube_explode_dart/youtube_explode_dart.dart' show AudioStreamInfo;
+import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 
 import '../../core/audio_preset.dart';
 import '../../core/logo_assets.dart';
@@ -15,11 +16,18 @@ import '../../core/scoring_mode.dart';
 import '../../core/strings.dart';
 import '../../state/providers.dart';
 import '../overlay/webview_overlay.dart';
+import '../party/party_overlay.dart';
+import '../party/party_player.dart';
+import '../party/party_queue.dart';
 import '../scoring/scoring_session.dart';
 import 'youtube_url_parser.dart';
 
 class YouTubeWebView extends ConsumerStatefulWidget {
-  const YouTubeWebView({super.key});
+  const YouTubeWebView({super.key, this.room, this.roomUrl});
+
+  final Uri? roomUrl;
+
+  final PartyQueue? room;
 
   @override
   ConsumerState<YouTubeWebView> createState() => _YouTubeWebViewState();
@@ -27,9 +35,12 @@ class YouTubeWebView extends ConsumerStatefulWidget {
 
 class _YouTubeWebViewState extends ConsumerState<YouTubeWebView> {
   late final WebViewController _controller;
+  String? _expectedVideo;
+  bool _adPlaying = false;
   bool _isReady = false;
 
   ScoringSession? _scoringSession;
+  Future<void> _scoringChange = Future.value();
   StreamSubscription<ScoringUpdate>? _scoreSub;
   int _lastInjectedScore = -1;
   bool _overlayInjected = false;
@@ -41,8 +52,13 @@ class _YouTubeWebViewState extends ConsumerState<YouTubeWebView> {
   @override
   void initState() {
     super.initState();
+    if (defaultTargetPlatform == TargetPlatform.macOS) {
+      unawaited(ref.read(micCaptureServiceProvider).requestPermission());
+    }
     _loadSavedSettings();
     _initWebView();
+    widget.room?.navigate = _navigateRoom;
+    widget.room?.addListener(_roomChanged);
   }
 
   Future<void> _loadSavedSettings() async {
@@ -68,11 +84,16 @@ class _YouTubeWebViewState extends ConsumerState<YouTubeWebView> {
   }
 
   void _initWebView() {
-    _controller = WebViewController()
+    final params = WebViewPlatform.instance is WebKitWebViewPlatform
+        ? WebKitWebViewControllerCreationParams(
+            mediaTypesRequiringUserAction: const <PlaybackMediaTypes>{},
+          )
+        : const PlatformWebViewControllerCreationParams();
+    _controller = WebViewController.fromPlatformCreationParams(params)
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setNavigationDelegate(
         NavigationDelegate(
-          onPageFinished: (_) => _onPageLoaded(),
+          onPageFinished: _onPageLoaded,
           onUrlChange: (change) => _onUrlChange(change.url),
         ),
       )
@@ -87,49 +108,69 @@ class _YouTubeWebViewState extends ConsumerState<YouTubeWebView> {
       ..loadRequest(Uri.parse(kYouTubeDesktopUrl));
   }
 
-  void _onPageLoaded() {
+  @override
+  void didUpdateWidget(YouTubeWebView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_isReady && oldWidget.roomUrl != widget.roomUrl) _showRoom();
+  }
+
+  void _showRoom() {
+    final room = widget.room;
+    if (room != null) _runJs(roomOverlayJs(widget.roomUrl, room));
+  }
+
+  void _roomChanged() {
+    final room = widget.room!;
+    _runJs(roomUpdateJs(room));
+    if (room.intermission) _runJs(nextSongJs(room));
+  }
+
+  Future<void> _navigateRoom() async {
+    final room = widget.room!;
+    final item = room.current;
+    _expectedVideo = item?.song.videoId;
+    _changeVideo(null);
+    try {
+      if (room.intermission) {
+        await _controller.loadHtmlString(intermissionPage(room));
+      } else {
+        final uri = item == null
+            ? Uri.parse(kYouTubeDesktopUrl)
+            : Uri.https('www.youtube.com', '/watch', {'v': item.song.videoId});
+        await _controller.loadRequest(uri);
+      }
+    } catch (error) {
+      debugPrint('Room navigation failed: $error');
+      if (mounted && item != null) room.skip(item.id);
+    }
+  }
+
+  void _attachPlayer() {
+    final room = widget.room;
+    final item = room?.current;
+    if (room != null && item != null && _expectedVideo == null) {
+      _runJs(partyPlayerJs(item, autoplay: room.loading));
+    }
+  }
+
+  void _onPageLoaded(String url) {
     if (!mounted) return;
     setState(() => _isReady = true);
+    _showRoom();
+    if (widget.room?.intermission == true) {
+      _roomChanged();
+      return;
+    }
     _injectBridge();
     _runJs(_cleanYouTubeUiJs);
     _runJs(_replaceLogoJs);
-    // Block auto-play: intercept the video element whenever it appears.
-    // YouTube dynamically creates/replaces video elements, so we use
-    // MutationObserver to catch them all. Every video gets a play listener
-    // that pauses unless _fkAllowPlay is true.
-    _runJs('''
-      (function() {
-        window._fkAllowPlay = false;
-        function guardVideo(v) {
-          if (v._fkGuarded) return;
-          v._fkGuarded = true;
-          v.addEventListener('play', function() {
-            if (!window._fkAllowPlay) { v.pause(); }
-          });
-          v.addEventListener('playing', function() {
-            if (!window._fkAllowPlay) { v.pause(); }
-          });
-          if (!v.paused) v.pause();
-        }
-        // Guard any existing video.
-        document.querySelectorAll('video').forEach(guardVideo);
-        // Watch for new video elements.
-        new MutationObserver(function() {
-          document.querySelectorAll('video').forEach(guardVideo);
-        }).observe(document.body || document.documentElement, {childList:true, subtree:true});
-        // Also retry every 500ms for 10 seconds as a safety net.
-        var attempts = 0;
-        var timer = setInterval(function() {
-          document.querySelectorAll('video').forEach(guardVideo);
-          if (++attempts > 20) clearInterval(timer);
-        }, 500);
-      })();
-    ''');
     if (!_welcomeShown && !_welcomeDismissedPermanently) {
       _welcomeShown = true;
       _runJs(WebviewOverlay.welcomeOverlayJs);
     }
     if (_overlayInjected) _reinjectOverlay();
+    _onUrlChange(url);
+    _attachPlayer();
   }
 
   void _injectBridge() {
@@ -189,7 +230,6 @@ class _YouTubeWebViewState extends ConsumerState<YouTubeWebView> {
         + '#related{display:none!important}'
         + 'ytd-watch-next-secondary-results-renderer{display:none!important}'
         + 'ytd-mealbar-promo-renderer{display:none!important}'
-        + 'tp-yt-paper-dialog{display:none!important}'
         + 'ytm-promoted-sparkles-web-renderer{display:none!important}'
         + '.c3-module-companion{display:none!important}';
       document.head.appendChild(s);
@@ -247,23 +287,66 @@ class _YouTubeWebViewState extends ConsumerState<YouTubeWebView> {
   ''';
 
   void _onUrlChange(String? url) {
-    if (url == null) return;
+    if (!mounted || url == null) return;
     final videoId = extractVideoId(url);
+    final room = widget.room;
+    if (room?.intermission == true) return;
+    if (_expectedVideo != null && _expectedVideo != videoId) return;
+    _expectedVideo = null;
     final currentId = ref.read(currentVideoIdProvider);
+    if (videoId == currentId) return;
+    // YouTube can briefly report a URL with no video ID during a transition.
+    if (videoId == null && !isYouTubeBrowsePage(url)) return;
 
-    if (videoId != null && videoId != currentId) {
-      // New video detected.
-      ref.read(currentVideoIdProvider.notifier).state = videoId;
+    room?.manual(videoId);
+    if (_expectedVideo != null) return;
+    _changeVideo(videoId);
+    _attachPlayer();
+  }
+
+  void _changeVideo(String? videoId) {
+    _adPlaying = false;
+    ref.read(currentVideoIdProvider.notifier).state = videoId;
+    ref.read(currentVideoTitleProvider.notifier).state = null;
+    ref.read(isVideoPlayingProvider.notifier).state = videoId != null;
+    _runJs(WebviewOverlay.processingOverlayJs(false));
+    if (videoId == null) {
+      ref.read(isAudioSyncingProvider.notifier).state = false;
+      unawaited(_queueScoringChange(null));
+    } else {
       _onVideoDetected(videoId);
     }
-    // Don't stop scoring when videoId == currentId (seeking within same video)
-    // or when URL briefly has no videoId (YouTube SPA transition).
   }
 
   void _onJsMessage(JavaScriptMessage message) {
     try {
       final data = jsonDecode(message.message);
       if (data is! Map) return;
+      final room = widget.room;
+      final request = data['request'];
+      if (request is int && room != null && data['type'] == 'roomRemove') {
+        room.remove(request);
+        return;
+      }
+      if (request is int && room != null && request == room.current?.id) {
+        switch (data['type']) {
+          case 'roomStarted':
+            _adPlaying = false;
+            room.started(request);
+            _scoringSession?.resume();
+          case 'roomAd':
+            _adPlaying = true;
+            _scoringSession?.pause();
+            room.adPlaying(request);
+          case 'roomEnd':
+            room.ended(request, _scoringSession?.finalScore);
+          case 'roomSkip':
+          case 'roomError':
+            room.skip(request);
+        }
+        return;
+      }
+      if (_adPlaying && data['type'] != 'urlChange') return;
       switch (data['type']) {
         case 'urlChange':
           _onUrlChange(data['url'] as String?);
@@ -282,17 +365,15 @@ class _YouTubeWebViewState extends ConsumerState<YouTubeWebView> {
 
   void _onVideoPlay() {
     debugPrint('Video: play');
-    if (_scoringSession != null) {
-      if (_scoringSession!.isPaused) {
-        // Was paused — resume after a short delay.
-        Future.delayed(const Duration(seconds: 2), () {
-          if (mounted && _scoringSession != null) {
-            _scoringSession!.resume();
-            debugPrint('Scoring: resumed');
-          }
-        });
+    final session = _scoringSession;
+    if (session == null || !session.isPaused) return;
+    // Was paused — resume after a short delay.
+    Future.delayed(const Duration(seconds: 2), () {
+      if (mounted && _scoringSession == session && !_adPlaying) {
+        session.resume();
+        debugPrint('Scoring: resumed');
       }
-    }
+    });
   }
 
   void _onVideoPause() {
@@ -307,64 +388,74 @@ class _YouTubeWebViewState extends ConsumerState<YouTubeWebView> {
     }
   }
 
-  Future<void> _onVideoDetected(String videoId) async {
-    // Pause video and show loading overlay immediately.
-    _runJs('''(function(){var v=document.querySelector('video');if(v)v.pause();})();''');
-    _runJs(WebviewOverlay.processingOverlayJs(true, message: S.processingLoading));
+  bool _isCurrentVideo(String? videoId) =>
+      mounted && ref.read(currentVideoIdProvider) == videoId;
 
-    ref.read(isAudioSyncingProvider.notifier).state = true;
-
-    final audioService = ref.read(youtubeAudioServiceProvider);
-    final title = await audioService.getVideoTitle(videoId);
-    if (mounted) ref.read(currentVideoTitleProvider.notifier).state = title;
-
+  void _onVideoDetected(String videoId) {
     debugPrint('Video detected: $videoId');
-
-    if (mounted) {
-      ref.read(isAudioSyncingProvider.notifier).state = false;
-      ref.read(isVideoPlayingProvider.notifier).state = true;
-    }
-
-
-    final streamInfo = await audioService.getAudioStreamInfo(videoId);
-
-    // Start scoring, then allow and resume video playback.
-    if (mounted) {
-      _startScoring();
-      _runJs('''(function(){window._fkAllowPlay=true;var v=document.querySelector('video');if(v){v.currentTime=0;v.play();}})();''');
-    }
-
-    // Build pitch oracle in the background.
-    if (streamInfo != null) {
-      _buildOracleInBackground(videoId, streamInfo);
-    } else {
-      debugPrint('PitchOracle: no stream info for $videoId');
-    }
+    // Scoring starts with the mic while YouTube handles video playback.
+    final startingScoring = _queueScoringChange(videoId);
+    unawaited(_loadVideoTitle(videoId));
+    unawaited(_loadReferenceAudio(videoId, startingScoring));
   }
 
-  Future<void> _buildOracleInBackground(String videoId, AudioStreamInfo streamInfo) async {
-    _runJs(WebviewOverlay.processingOverlayJs(true,
-        message: S.processingLoadingSong));
+  Future<void> _loadVideoTitle(String videoId) async {
+    final title = await ref
+        .read(youtubeAudioServiceProvider)
+        .getVideoTitle(videoId);
+    if (!_isCurrentVideo(videoId) || title == null) return;
+    widget.room?.updateTitle(videoId, title);
+    ref.read(currentVideoTitleProvider.notifier).state = title;
+    _runJs(WebviewOverlay.updateSingerJs(title));
+  }
+
+  Future<void> _loadReferenceAudio(
+    String videoId,
+    Future<void> startingScoring,
+  ) async {
+    ref.read(isAudioSyncingProvider.notifier).state = true;
     try {
+      final streamInfo = await ref
+          .read(youtubeAudioServiceProvider)
+          .getAudioStreamInfo(videoId);
+      if (!_isCurrentVideo(videoId) || streamInfo == null) return;
+
+      _runJs(WebviewOverlay.processingOverlayJs(
+        true,
+        message: S.processingLoadingSong,
+      ));
       final oracle = ref.read(pitchOracleProvider);
       final built = await oracle.buildForVideo(videoId, streamInfo);
       debugPrint('PitchOracle: ${built ? "ready (${oracle.entryCount} entries)" : "failed"}');
 
-      if (built && mounted && _scoringSession != null) {
-        _scoringSession!.setOracle(oracle);
+      if (!built || !_isCurrentVideo(videoId)) return;
+      await startingScoring;
+      if (_isCurrentVideo(videoId) && oracle.isReadyFor(videoId)) {
+        _scoringSession?.setOracle(oracle);
       }
     } catch (e) {
       debugPrint('PitchOracle: error: $e');
     } finally {
-      // Always dismiss, even on timeout/failure/unmount.
-      _runJs(WebviewOverlay.processingOverlayJs(false));
+      if (_isCurrentVideo(videoId)) {
+        ref.read(isAudioSyncingProvider.notifier).state = false;
+        _runJs(WebviewOverlay.processingOverlayJs(false));
+      }
     }
   }
 
   // --- Scoring ---
 
-  Future<void> _startScoring() async {
+  Future<void> _queueScoringChange(String? videoId) {
+    _scoringChange = _scoringChange
+        .then((_) => _changeScoring(videoId))
+        .catchError((Object error) => debugPrint('Scoring: $error'));
+    return _scoringChange;
+  }
+
+  Future<void> _changeScoring(String? videoId) async {
+    if (!_isCurrentVideo(videoId)) return;
     await _stopScoring();
+    if (!_isCurrentVideo(videoId) || videoId == null) return;
 
     final mic = ref.read(micCaptureServiceProvider);
     final preset = ref.read(audioPresetProvider);
@@ -374,24 +465,31 @@ class _YouTubeWebViewState extends ConsumerState<YouTubeWebView> {
 
     final pitchShift = ref.read(pitchShiftProvider);
     final oracle = ref.read(pitchOracleProvider);
-    _scoringSession = ScoringSession(
+    final session = ScoringSession(
       mic: mic,
       preset: preset,
       mode: mode,
       pitchShift: pitchShift,
-      oracle: oracle.isReady ? oracle : null,
+      oracle: oracle.isReadyFor(videoId) ? oracle : null,
       calibratedNoiseGate: calGate,
       calibratedSingingThreshold: calSinging,
     );
 
-    final started = await _scoringSession!.start();
+    _scoringSession = session;
+    final started = await session.start();
+    if (!_isCurrentVideo(videoId) || _scoringSession != session) return;
     if (!started) {
       _scoringSession = null;
+    } else if (_adPlaying || widget.room?.loading == true) {
+      session.pause();
     }
 
-    // Resume video if mic capture stole audio focus and paused it.
-    await Future.delayed(const Duration(milliseconds: 500));
-    _runJs('''(function(){var v=document.querySelector('video');if(v&&v.paused)v.play();})();''');
+    if (started && defaultTargetPlatform == TargetPlatform.android) {
+      // Some Android devices pause video when the recorder takes audio focus.
+      await Future.delayed(const Duration(milliseconds: 500));
+      if (!_isCurrentVideo(videoId)) return;
+      _runJs('''(function(){var v=document.querySelector('video');if(v&&v.paused)v.play();})();''');
+    }
 
     // Inject overlay
     final title = ref.read(currentVideoTitleProvider) ?? '';
@@ -401,6 +499,7 @@ class _YouTubeWebViewState extends ConsumerState<YouTubeWebView> {
         activePreset: preset.name,
         pitchShift: pitchShift,
       ));
+      if (!_isCurrentVideo(videoId)) return;
       _overlayInjected = true;
       _lastInjectedScore = -1;
       await _runJs(WebviewOverlay.updateScoreJs(0, 0));
@@ -408,12 +507,15 @@ class _YouTubeWebViewState extends ConsumerState<YouTubeWebView> {
       debugPrint('Overlay: injection failed: $e');
     }
 
+    if (!_isCurrentVideo(videoId)) return;
     ref.read(currentScoreProvider.notifier).state = 0;
     _scoreSub = _scoringSession?.scoreStream.listen(_onScoreUpdate);
 
     _celebrationShown = false;
     _videoEndTimer?.cancel();
-    _videoEndTimer = Timer.periodic(const Duration(seconds: 2), (_) => _checkVideoEnd());
+    if (widget.room == null) {
+      _videoEndTimer = Timer.periodic(const Duration(seconds: 2), (_) => _checkVideoEnd());
+    }
   }
 
   void _onScoreUpdate(ScoringUpdate update) {
@@ -466,9 +568,9 @@ class _YouTubeWebViewState extends ConsumerState<YouTubeWebView> {
   }
 
   Future<void> _restartScoring() async {
+    final videoId = ref.read(currentVideoIdProvider);
     _runJs('''(function(){var v=document.querySelector('video');if(v){v.currentTime=0;v.play();}})();''');
-    await _stopScoring();
-    _startScoring();
+    await _queueScoringChange(videoId);
   }
 
   void _reinjectOverlay() {
@@ -619,7 +721,9 @@ class _YouTubeWebViewState extends ConsumerState<YouTubeWebView> {
 
   @override
   void dispose() {
-    _stopScoring();
+    widget.room?.removeListener(_roomChanged);
+    widget.room?.navigate = null;
+    unawaited(_scoringChange.whenComplete(_stopScoring));
     super.dispose();
   }
 
